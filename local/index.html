@@ -404,7 +404,7 @@ body{
   <div class="en-caja">
     <div class="en-cab">
       <div class="en-babel">Babel</div>
-      <div class="en-sub">Cartel Finestra · versión local</div>
+      <div class="en-sub">Cartel Finestra · versión local · v2.15</div>
     </div>
     <ol class="en-pasos">
       <li><b>Solo la primera vez:</b> arrastra este botón a la barra de marcadores del navegador:
@@ -463,7 +463,7 @@ body{
       <button class="btn-s" onclick="selTodas()">Todas</button>
       <button class="btn-s" onclick="deselTodas()">Limpiar</button>
       <button class="btn-p" id="btn-gen" disabled onclick="genCartel()">Generar cartel</button>
-      <span style="font-family:'ABCOracle',sans-serif;font-size:9px;font-weight:300;letter-spacing:1px;color:#bbb;padding-bottom:9px;padding-left:4px;">v2.12 · local</span>
+      <span style="font-family:'ABCOracle',sans-serif;font-size:9px;font-weight:300;letter-spacing:1px;color:#bbb;padding-bottom:9px;padding-left:4px;">v2.15 · local</span>
       <span style="font-family:'ABCOracle',sans-serif;font-size:9px;font-weight:300;letter-spacing:1px;color:#bbb;padding-bottom:9px;padding-left:8px;">Desarrollado por Pablo Goitia</span>
     </div>
   </div>
@@ -642,6 +642,80 @@ function fusionarDias(pelicula, diasNuevos, prefiere = false) {
   });
 }
 
+// ── Sesiones especiales (Cine Club, Cine con coloquio, Babelitos…) ──
+// La web publica cada pase especial como una «película» aparte, con el título
+// «Ciclo – Película» (a veces al revés: «Película – Preestrenos…»). Si esa
+// película también tiene pases normales en la cartelera, el especial se
+// ABSORBE en ella: sus horas se suman a la fila de horarios, sin ninguna marca,
+// y su tarjeta desaparece del panel. Si no hay pase normal con el que casarlo,
+// se queda como está, con el título tal cual lo publica la web.
+const RE_SEP_ESPECIAL = /\s+[–—-]\s+/;
+
+function normTitulo(t, sinParentesis = false) {
+  let s = (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (sinParentesis) s = s.replace(/\([^)]*\)/g, ' ');
+  return s.replace(/[«»"'“”‘’.,:;!¡?¿]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function unirHoras(a, b) {
+  const set = new Set([...(a || []), ...(b || [])].filter(h => /^\d{1,2}:\d{2}$/.test(h)));
+  return [...set].sort((x, y) => horaAMinutos(x) - horaAMinutos(y));
+}
+
+// Suma los días y horas de un especial a su película base (sin duplicar horas).
+function absorberEspecial(base, esp) {
+  const idx = new Map(base.dias.map((d, i) => [d.nombre, i]));
+  esp.dias.forEach(d => {
+    if (idx.has(d.nombre)) {
+      const prev = base.dias[idx.get(d.nombre)];
+      prev.horas = unirHoras(prev.horas, d.horas);
+    } else {
+      idx.set(d.nombre, base.dias.length);
+      base.dias.push({ nombre: d.nombre, horas: unirHoras([], d.horas) });
+    }
+  });
+}
+
+function fusionarEspeciales(lista) {
+  // Solo pueden ser destino las películas cuyo título no es «A – B»
+  const idx = new Map(), idxSinPar = new Map();
+  lista.forEach(p => {
+    if (p.titulo.split(RE_SEP_ESPECIAL).length > 1) return;
+    const k = normTitulo(p.titulo), k2 = normTitulo(p.titulo, true);
+    if (!idx.has(k)) idx.set(k, p);
+    if (k2 && !idxSinPar.has(k2)) idxSinPar.set(k2, p);
+  });
+  const absorbidas = new Set();
+  lista.forEach(p => {
+    const partes = p.titulo.split(RE_SEP_ESPECIAL);
+    if (partes.length < 2) return;
+    // Primero coincidencia exacta; si no, ignorando paréntesis («(online)», «(VOSE)»…)
+    for (const sinPar of [false, true]) {
+      const indice = sinPar ? idxSinPar : idx;
+      for (const parte of partes) {
+        const base = indice.get(normTitulo(parte, sinPar));
+        if (base && base !== p) {
+          absorberEspecial(base, p);
+          p.base = base;
+          base.especiales = (base.especiales || []).concat(p);
+          absorbidas.add(p);
+          console.log('Sesión especial absorbida:', p.titulo, '→', base.titulo);
+          return;
+        }
+      }
+    }
+  });
+  return lista.filter(p => !absorbidas.has(p));
+}
+
+// Película + sus pases especiales absorbidos (para contar y avisar de fichas)
+const conEspeciales = lista => lista.flatMap(p => [p, ...(p.especiales || [])]);
+
+// Una película está incompleta si falta su ficha o la de algún especial absorbido
+function estaIncompleta(p) {
+  return p.fichaOk === false || (p.especiales || []).some(e => e.fichaOk === false);
+}
+
 // ── Arranque ──
 document.addEventListener('DOMContentLoaded', arrancar);
 
@@ -655,7 +729,7 @@ function fusionarFichaManual(p, dias) { fusionarDias(p, dias, true); }
 // conserva la selección y el periodo si siguen siendo válidos.
 function entrarHerramienta() {
   if (!todas.length) return;
-  fallosFicha = todas.filter(p => !p.fichaOk).map(p => p.titulo);
+  fallosFicha = conEspeciales(todas).filter(p => !p.fichaOk).map(p => p.titulo);
   pintarAvisoFichas();
   const fs = new Set();
   todas.forEach(p => p.dias.forEach(d => fs.add(d.nombre)));
@@ -859,6 +933,7 @@ function procesarCarga() {
     }
   });
   fichasSobrantes = fichasCargadas.filter(f => !usadas.has(f));
+  todas = fusionarEspeciales(todas);
   pintarEntrada();
 }
 
@@ -869,16 +944,17 @@ function pintarEntrada() {
     h += '<div class="en-msg err">La cartelera cargada no contiene películas con horarios.</div>';
   }
   if (todas.length) {
-    const conFicha = todas.filter(p => p.fichaUrl);
-    const pendientes = todas.filter(p => !p.fichaOk);
+    const todasConEsp = conEspeciales(todas);
+    const conFicha = todasConEsp.filter(p => p.fichaUrl);
+    const pendientes = todasConEsp.filter(p => !p.fichaOk);
     h += '<div class="en-res">' + todas.length + ' películas · fichas ' + (conFicha.length - pendientes.length) + ' de ' + conFicha.length + '</div>';
     if (pendientes.length) {
       h += '<div class="en-msg av">Sin su ficha, de esas películas solo se tienen los días que publica la cartelera (unos 7) y pueden faltar sesiones al final del periodo. Vuelve a pulsar «Descargar programación» en cinesbabel.com o, si no, abre esas fichas, guárdalas y arrástralas aquí.</div>';
     }
-    h += '<ul class="en-lista">' + [...todas]
+    h += '<ul class="en-lista">' + [...todasConEsp]
       .sort((a, b) => (a.fichaOk - b.fichaOk) || a.titulo.localeCompare(b.titulo, 'es'))
       .map(p => '<li><span class="' + (p.fichaOk ? 'ok' : 'no') + '">' + (p.fichaOk ? '✓' : '•') + '</span>' +
-        '<span class="tit">' + escE(p.titulo) + '</span>' +
+        '<span class="tit">' + escE(p.titulo) + (p.base ? ' <i style="opacity:.55">→ se suma a ' + escE(p.base.titulo) + '</i>' : '') + '</span>' +
         (!p.fichaOk && p.fichaUrl ? '<a href="' + escE(p.fichaUrl) + '" target="_blank" rel="noopener">abrir ficha ↗</a>' : '') +
         '</li>').join('') + '</ul>';
     const sinPoster = todas.filter(p => !p.poster).length;
@@ -1243,12 +1319,12 @@ function refGrid() {
     const ns = contarSesiones(p, r);
     return `<label class="plbl">
       <input type="checkbox" ${ch?'checked':''} ${dis?'disabled':''} onchange="onCh(this,'${te}')">
-      <span class="pcard${p.fichaOk === false ? ' incompleta' : ''}">
+      <span class="pcard${estaIncompleta(p) ? ' incompleta' : ''}">
         <img src="${p.poster}" alt="${p.titulo}" loading="lazy">
         <span class="pinfo">
           <span class="pnom">${p.titulo}</span>
-          <span class="psess">${ns} sesión${ns !== 1 ? 'es' : ''}</span>
-          ${p.fichaOk === false ? '<span class="pwarn">⚠ horarios incompletos</span>' : ''}
+          <span class="psess">${ns} ${ns === 1 ? 'sesión' : 'sesiones'}</span>
+          ${estaIncompleta(p) ? '<span class="pwarn">⚠ horarios incompletos</span>' : ''}
         </span>
       </span>
       <span class="ptick"><svg viewBox="0 0 8 8" fill="none" stroke="white" stroke-width="2"><polyline points="1,4 3,6.5 7,1.5"/></svg></span>
