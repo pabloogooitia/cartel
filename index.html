@@ -94,6 +94,8 @@ body{
 .plbl input:checked+.pcard .pinfo{background:#111;}
 .plbl input:checked+.pcard .pnom{color:white;}
 .plbl input:checked+.pcard .psess{color:#aaa;}
+.pcard .pesp{font-family:'ABCOracle',sans-serif;font-size:8px;font-weight:300;line-height:1.35;color:#111;border-left:2px solid currentColor;padding-left:4px;}
+.plbl input:checked+.pcard .pesp{color:#fff;}
 .ptick{display:none;position:absolute;top:5px;right:5px;width:16px;height:16px;background:#111;border-radius:50%;align-items:center;justify-content:center;}
 .ptick svg{width:8px;height:8px;}
 .plbl input:checked~.ptick{display:flex;}
@@ -352,7 +354,7 @@ body{
   <div class="carga-msg" id="carga-msg">Cargando cartelera…</div>
   <div class="carga-err" id="carga-err"></div>
   <button id="btn-retry" onclick="arrancar()">Reintentar</button>
-  <div class="carga-ver">v2.14</div>
+  <div class="carga-ver">v2.16</div>
 </div>
 
 <!-- BARRA CONTROL -->
@@ -382,7 +384,7 @@ body{
       <button class="btn-s" onclick="selTodas()">Todas</button>
       <button class="btn-s" onclick="deselTodas()">Limpiar</button>
       <button class="btn-p" id="btn-gen" disabled onclick="genCartel()">Generar cartel</button>
-      <span style="font-family:'ABCOracle',sans-serif;font-size:9px;font-weight:300;letter-spacing:1px;color:#bbb;padding-bottom:9px;padding-left:4px;">v2.14</span>
+      <span style="font-family:'ABCOracle',sans-serif;font-size:9px;font-weight:300;letter-spacing:1px;color:#bbb;padding-bottom:9px;padding-left:4px;">v2.16</span>
       <span style="font-family:'ABCOracle',sans-serif;font-size:9px;font-weight:300;letter-spacing:1px;color:#bbb;padding-bottom:9px;padding-left:8px;">Desarrollado por Pablo Goitia</span>
     </div>
   </div>
@@ -589,6 +591,7 @@ function fusionarEspeciales(lista) {
       for (const parte of partes) {
         const base = indice.get(normTitulo(parte, sinPar));
         if (base && base !== p) {
+          p.ciclo = partes.filter(x => x !== parte).join(' – ');
           absorberEspecial(base, p);
           p.base = base;
           base.especiales = (base.especiales || []).concat(p);
@@ -994,6 +997,22 @@ async function reintentarFichas() {
   refGrid();
 }
 
+// Línea bajo el contador: pases especiales incluidos en la película, solo
+// los que caen dentro del periodo elegido. Ej.: «+ Cine Club · J. 10 Dic 19:00»
+function notaEspeciales(p, r) {
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return (p.especiales || []).map(e => {
+    const ses = [];
+    e.dias.forEach(d => {
+      if (!r.includes(d.nombre)) return;
+      d.horas.forEach(h => { if (/^\d{1,2}:\d{2}$/.test(h)) ses.push(d.nombre + ' ' + h); });
+    });
+    if (!ses.length) return '';
+    const det = ses.length <= 2 ? ses.join(', ') : ses.length + ' sesiones';
+    return '<span class="pesp">+ ' + esc(e.ciclo || e.titulo) + ' · ' + det + '</span>';
+  }).join('');
+}
+
 function refGrid() {
   const r = getRango();
   enRango = todas.filter(p => p.dias.some(d => r.includes(d.nombre)));
@@ -1008,7 +1027,8 @@ function refGrid() {
         <img src="${p.poster}" alt="${p.titulo}" loading="lazy">
         <span class="pinfo">
           <span class="pnom">${p.titulo}</span>
-          <span class="psess">${ns} sesión${ns !== 1 ? 'es' : ''}</span>
+          <span class="psess">${ns} ${ns === 1 ? 'sesión' : 'sesiones'}</span>
+          ${notaEspeciales(p, r)}
           ${estaIncompleta(p) ? '<span class="pwarn">⚠ horarios incompletos</span>' : ''}
         </span>
       </span>
